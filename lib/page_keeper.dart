@@ -89,7 +89,8 @@ abstract class PageKeeper {
   /// Check if the topmost page is of the given type.
   static bool isTopmostPage(Type type) => _delegate.isTopmostPage(type);
 
-  /// Remove the first page of the given type from the stack.
+  /// Remove the last page of the given type from the stack. Returns false
+  /// when there is none, or when it is the only page left.
   static bool popFirstOfPage(Type type) => _delegate.popFirstOfPage(type);
 
   /// Insert an overlay entry into the navigator's overlay.
@@ -218,9 +219,16 @@ class _RouterDelegate extends RouterDelegate<Uri>
     _notifyNavigationChange();
   }
 
-  /// Pop the top page from the stack.
+  /// Pop the top page from the stack. When only the root page is left, it
+  /// reports the error through [FlutterError.reportError] and does nothing,
+  /// because popping it would leave the navigator with no pages.
   void pop([dynamic result]) {
-    navigatorKey.currentState!.pop(result);
+    final navigator = navigatorKey.currentState!;
+    if (!navigator.canPop()) {
+      _reportLastRoute('pop');
+      return;
+    }
+    navigator.pop(result);
   }
 
   /// Try to pop the top page, returns false if it can't be popped.
@@ -228,10 +236,16 @@ class _RouterDelegate extends RouterDelegate<Uri>
     return await navigatorKey.currentState!.maybePop(result);
   }
 
-  /// Remove the first page of the given type from the stack.
+  /// Remove the last page of the given type from the stack. Returns false
+  /// when there is none. When it is the only page left, it reports the error
+  /// through [FlutterError.reportError] and returns false.
   bool popFirstOfPage(Type type) {
     int i = _pages.lastIndexWhere((e) => e.child.runtimeType == type);
     if (i == -1) return false;
+    if (_pages.length == 1) {
+      _reportLastRoute('popFirstOfPage');
+      return false;
+    }
 
     _pages.removeAt(i);
     _pages = [..._pages];
@@ -239,6 +253,20 @@ class _RouterDelegate extends RouterDelegate<Uri>
     _notifyNavigationChange();
 
     return true;
+  }
+
+  /// Reports, without throwing, a call that would have removed the last page
+  /// and left the navigator with no pages.
+  void _reportLastRoute(String method) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: StateError(
+          'PageKeeper.$method: tried to pop the last route',
+        ),
+        stack: StackTrace.current,
+        library: 'page_keeper',
+      ),
+    );
   }
 
   /// Check if the stack contains a page of the given type.
